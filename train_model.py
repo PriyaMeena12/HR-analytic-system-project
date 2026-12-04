@@ -43,7 +43,7 @@ for name, model in models.items():
     proba = model.predict_proba(X_test)[:, 1]
     pred = (proba >= 0.5).astype(int)
     fpr, tpr, _ = roc_curve(y_test, proba)
-    step = max(1, len(fpr) // 60)  # chart ke liye points kam karo
+    step = max(1, len(fpr) // 60)  # keep fewer points so the chart stays light
 
     auc = roc_auc_score(y_test, proba)
     results[name] = {
@@ -60,7 +60,7 @@ for name, model in models.items():
     if auc > best_auc:
         best_name, best_auc, best_model = name, auc, model
 
-# Feature importance (Random Forest se)
+# Feature importance (from the Random Forest model)
 rf = models["Random Forest"]
 imp = pd.Series(rf.feature_importances_, index=feature_columns)
 imp = imp.sort_values(ascending=False).head(10)

@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}How It Works{% endblock %}
+{% block heading %}How It Works{% endblock %}
+
+{% block content %}
+<section class="card hiw-block">
+  <h3>What this app does</h3>
+  <p>This app looks at employee data and predicts which employees may leave the company, so HR can act early.</p>
+</section>
+
+<section class="card hiw-block">
+  <h3>Steps</h3>
+  <div class="flow">
+    <div class="flow-step"><b>1. Data</b><span>Employee details from the IBM HR dataset</span></div>
+    <div class="flow-arrow" aria-hidden="true">&rarr;</div>
+    <div class="flow-step"><b>2. Clean data</b><span>Fix and prepare the data</span></div>
+    <div class="flow-arrow" aria-hidden="true">&rarr;</div>
+    <div class="flow-step"><b>3. Train model</b><span>Teach the model who left and who stayed</span></div>
+    <div class="flow-arrow" aria-hidden="true">&rarr;</div>
+    <div class="flow-step"><b>4. Risk score</b><span>Chance of leaving for each employee</span></div>
+    <div class="flow-arrow" aria-hidden="true">&rarr;</div>
+    <div class="flow-step"><b>5. Dashboard</b><span>Charts and lists in this app</span></div>
+  </div>
+</section>
+
+<section class="card hiw-block">
+  <h3>Risk levels</h3>
+  <p><span class="badge Low">Low</span> under 20% &nbsp;
+     <span class="badge Medium">Medium</span> 20% to 40% &nbsp;
+     <span class="badge High">High</span> 40% or more</p>
+</section>
+
+<section class="card hiw-block">
+  <h3>Pages</h3>
+  <ul>
+    <li><b>Overview</b>: who is leaving and from which groups.</li>
+    <li><b>Predict Employee</b>: check one employee's risk.</li>
+    <li><b>High-Risk Employees</b>: list of employees likely to leave.</li>
+    <li><b>Model Performance</b>: how good the model is.</li>
+  </ul>
+</section>
+{% endblock %}

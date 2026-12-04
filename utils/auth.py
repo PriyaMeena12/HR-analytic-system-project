@@ -23,7 +23,6 @@ DB_PATH = os.environ.get("USERS_DB", "data/users.db")
 ROLES = {"admin": "Admin", "hr": "HR analyst", "viewer": "Viewer"}
 MIN_PASSWORD = 8
 MAX_FAILS, LOCK_SECONDS = 5, 300
-USERNAME_RE = re.compile(r"^[a-z0-9_.-]{3,30}$")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 RESET_MINUTES = 30
 _failed = {}  # (username, ip) -> [fail_count, first_fail_time]
@@ -204,81 +203,6 @@ def account():
     return render_template("account.html", me=g.user)
 
 
-@role_required("admin")
-def users_page():
-    rows = db().execute("SELECT * FROM users ORDER BY username").fetchall()
-    return render_template("users.html", users=rows, me=g.user)
-
-
-@role_required("admin")
-def users_add():
-    check_csrf()
-    username = request.form.get("username", "").strip().lower()
-    full_name = request.form.get("full_name", "").strip()[:80]
-    role = request.form.get("role", "viewer")
-    password = request.form.get("password", "")
-    email = request.form.get("email", "").strip().lower()
-    if not USERNAME_RE.match(username):
-        flash("Username must be 3-30 characters: letters, numbers, . _ -", "error")
-    elif role not in ROLES:
-        flash("Choose a valid role.", "error")
-    elif len(password) < MIN_PASSWORD:
-        flash(f"Password must be at least {MIN_PASSWORD} characters.", "error")
-    elif email and not EMAIL_RE.match(email):
-        flash("Enter a valid email address or leave it empty.", "error")
-    elif db().execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone():
-        flash(f"The username '{username}' is already taken.", "error")
-    elif email and _email_taken(email):
-        flash("That email is already used by another account.", "error")
-    else:
-        db().execute("INSERT INTO users (username, full_name, password_hash, role, email) "
-                     "VALUES (?,?,?,?,?)",
-                     (username, full_name, generate_password_hash(password), role, email))
-        db().commit()
-        flash(f"User '{username}' created.", "ok")
-    return redirect(url_for("users_page"))
-
-
-@role_required("admin")
-def users_update(uid):
-    check_csrf()
-    role = request.form.get("role")
-    active = 1 if request.form.get("active") == "1" else 0
-    if role not in ROLES:
-        abort(400)
-    target = db().execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
-    if target is None:
-        abort(404)
-    if target["role"] == "admin" and (role != "admin" or not active):
-        others = db().execute(
-            "SELECT COUNT(*) FROM users WHERE role='admin' AND active=1 AND id!=?",
-            (uid,)).fetchone()[0]
-        if others == 0:
-            flash("Keep at least one active admin.", "error")
-            return redirect(url_for("users_page"))
-    db().execute("UPDATE users SET role=?, active=? WHERE id=?", (role, active, uid))
-    db().commit()
-    flash(f"Updated '{target['username']}'.", "ok")
-    return redirect(url_for("users_page"))
-
-
-@role_required("admin")
-def users_reset(uid):
-    check_csrf()
-    pw = request.form.get("password", "")
-    target = db().execute("SELECT username FROM users WHERE id=?", (uid,)).fetchone()
-    if target is None:
-        abort(404)
-    if len(pw) < MIN_PASSWORD:
-        flash(f"Password must be at least {MIN_PASSWORD} characters.", "error")
-    else:
-        db().execute("UPDATE users SET password_hash=? WHERE id=?",
-                     (generate_password_hash(pw), uid))
-        db().commit()
-        flash(f"Password reset for '{target['username']}'.", "ok")
-    return redirect(url_for("users_page"))
-
-
 # ---------- forgot / reset password ----------
 def _email_taken(email, except_id=None):
     row = db().execute("SELECT id FROM users WHERE email!='' AND lower(email)=? "
@@ -385,21 +309,6 @@ def reset(token):
     return render_template("reset.html", invalid=False, username=row["username"])
 
 
-@role_required("admin")
-def users_link(uid):
-    check_csrf()
-    target = db().execute("SELECT * FROM users WHERE id=? AND active=1",
-                          (uid,)).fetchone()
-    if target is None:
-        abort(404)
-    link = _make_reset_link(uid)
-    db().execute("UPDATE users SET reset_requested_at=NULL WHERE id=?", (uid,))
-    db().commit()
-    flash(f"Reset link for '{target['username']}' (works once, valid "
-          f"{RESET_MINUTES} minutes): {link}", "ok")
-    return redirect(url_for("users_page"))
-
-
 @login_required
 def account_email():
     check_csrf()
@@ -443,8 +352,3 @@ def init_auth(app):
     rule("/account/email", "account_email", account_email, methods=["POST"])
     rule("/forgot", "forgot", forgot, methods=["GET", "POST"])
     rule("/reset/<token>", "reset", reset, methods=["GET", "POST"])
-    rule("/admin/users/<int:uid>/link", "users_link", users_link, methods=["POST"])
-    rule("/admin/users", "users_page", users_page)
-    rule("/admin/users/add", "users_add", users_add, methods=["POST"])
-    rule("/admin/users/<int:uid>/update", "users_update", users_update, methods=["POST"])
-    rule("/admin/users/<int:uid>/reset", "users_reset", users_reset, methods=["POST"])

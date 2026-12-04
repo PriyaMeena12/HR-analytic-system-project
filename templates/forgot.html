@@ -17,11 +17,11 @@
       <div class="alert ok" role="status">
         If an account matches, we have taken care of it. {% if email_enabled %}A reset link was
         emailed if the account has an email address.{% endif %}
-        Your administrator can also create a reset link for you. Links work once and expire in 30 minutes.
+        Links work once and expire in 30 minutes.
       </div>
       <a class="btn btn-full" href="{{ url_for('login') }}">Back to sign in</a>
     {% else %}
-      <p class="muted">Enter your username or email. {% if email_enabled %}We will email you a reset link.{% else %}Your administrator will be notified and can send you a reset link.{% endif %}</p>
+      <p class="muted">Enter your username or email. {% if email_enabled %}We will email you a reset link.{% else %}Email is not set up on this server, so reset links cannot be sent.{% endif %}</p>
       <form method="POST">
         <input type="hidden" name="_csrf" value="{{ csrf_token() }}">
         <label for="identity">Username or email</label>

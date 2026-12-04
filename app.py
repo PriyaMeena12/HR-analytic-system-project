@@ -11,13 +11,13 @@ from flask import (Flask, render_template, request, redirect,
 from sklearn.base import clone
 from sklearn.linear_model import LogisticRegression
 from sklearn.model_selection import StratifiedKFold, cross_val_predict
-from CODE.utils.auth import init_auth, login_required, role_required
+from utils.auth import init_auth, login_required, role_required
 from utils.preprocess import prepare_features
 
 app = Flask(__name__)
 # Set SECRET_KEY in the environment to keep users logged in across restarts.
 app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
-init_auth(app)  # multi-user login, roles, /admin/users, /account
+init_auth(app)  # login, roles, /account
 
 COMPANY_NAME = "Acme Corp"
 
@@ -67,7 +67,7 @@ df_scored["RiskLevel"] = pd.cut(
     df_scored["RiskProb"], [-0.001, RISK_LOW, RISK_HIGH, 1.001],
     labels=["Low", "Medium", "High"], right=False).astype(str)
 
-# Bands (used by the Explorer "Group by" option)
+# Age, tenure and income groups (can be used with /api/attrition-by/<group>)
 df_scored["AgeBand"] = pd.cut(df_scored["Age"], [0, 24, 34, 44, 54, 100],
                               labels=["Under 25", "25-34", "35-44", "45-54", "55+"])
 df_scored["TenureBand"] = pd.cut(df_scored["YearsAtCompany"], [-1, 2, 5, 10, 100],
@@ -174,12 +174,6 @@ def overview():
     return render_template("overview.html")
 
 
-@app.route("/explorer")
-@login_required
-def explorer():
-    return render_template("explorer.html")
-
-
 @app.route("/predict")
 @role_required("admin", "hr")
 def predict_page():
@@ -196,6 +190,12 @@ def high_risk_page():
 @login_required
 def model_performance():
     return render_template("model_performance.html")
+
+
+@app.route("/how-it-works")
+@login_required
+def how_it_works():
+    return render_template("how_it_works.html")
 
 
 # ---------- APIs ----------

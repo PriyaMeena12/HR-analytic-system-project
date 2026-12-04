@@ -3,6 +3,8 @@
 {% block heading %}Model Performance{% endblock %}
 
 {% block content %}
+<p class="muted" style="margin-top:0">Three models were trained on 70% of the employees and tested on the other 30%,
+which the models had never seen. The model with the best ROC-AUC is the one this app uses.</p>
 <div class="card" style="margin-bottom:16px">
   <h3>Model comparison <span class="muted" id="bestNote"></span></h3>
   <div class="table-scroll">
@@ -11,15 +13,25 @@
       <tbody id="metricRows"></tbody>
     </table>
   </div>
+  <h3 style="margin-top:18px">What the numbers mean</h3>
+  <ul class="muted" style="margin:0;padding-left:18px;line-height:1.7">
+    <li><b>Accuracy</b>: out of all employees, how many the model guessed correctly.</li>
+    <li><b>Precision</b>: out of the employees the model said would leave, how many really left.</li>
+    <li><b>Recall</b>: out of the employees who really left, how many the model caught.</li>
+    <li><b>F1</b>: one score that balances precision and recall.</li>
+    <li><b>ROC-AUC</b>: how well the model tells leavers apart from stayers. 1.0 is perfect, 0.5 is the same as guessing.</li>
+  </ul>
 </div>
 
 <div class="two-col">
-  <div class="card"><h3>ROC curves</h3><div class="chart-box tall"><canvas id="roc"></canvas></div></div>
+  <div class="card"><h3>ROC curves</h3><div class="chart-box tall"><canvas id="roc"></canvas></div>
+    <p class="muted" style="margin-top:14px">The closer a curve gets to the top-left corner, the better the model. The straight line is random guessing.</p></div>
   <div class="card">
     <h3>Confusion matrix</h3>
     <div style="max-width:220px;margin-bottom:14px"><select id="cmModel"></select></div>
     <div class="cm" id="cm"></div>
-    <p class="muted" style="margin-top:14px">Rows = actual, columns = predicted.</p>
+    <p class="muted" style="margin-top:14px">Rows show what really happened, columns show what the model guessed.
+    The diagonal boxes are correct guesses.</p>
   </div>
 </div>
 {% endblock %}

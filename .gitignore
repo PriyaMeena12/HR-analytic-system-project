@@ -36,3 +36,9 @@ ehthumbs.db
 # Python virtual environments
 .venv/
 venv/
+
+# Local user accounts (has password hashes, never upload)
+data/users.db
+
+# Extra local environment
+runenv/
