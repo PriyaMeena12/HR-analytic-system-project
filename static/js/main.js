@@ -25,7 +25,7 @@ function filterQS() {
 
 async function getJSON(url, opts) {
   const r = await fetch(url, opts);
-  if (r.redirected) { window.location.href = '/login'; return; }
+  if (r.redirected || r.status === 401) { window.location.href = '/login'; return; }
   return r.json();
 }
 

@@ -1,42 +1,73 @@
 import io
 import os
+import secrets
 import json
 import joblib
+import numpy as np
 import pandas as pd
 from functools import wraps
 from flask import (Flask, render_template, request, redirect,
                    url_for, session, jsonify, send_file)
-from werkzeug.security import check_password_hash, generate_password_hash
+from sklearn.base import clone
+from sklearn.linear_model import LogisticRegression
+from sklearn.model_selection import StratifiedKFold, cross_val_predict
+from CODE.utils.auth import init_auth, login_required, role_required
 from utils.preprocess import prepare_features
 
 app = Flask(__name__)
-app.secret_key = os.environ.get("SECRET_KEY", "dev-secret-change-me")
+# Set SECRET_KEY in the environment to keep users logged in across restarts.
+app.secret_key = os.environ.get("SECRET_KEY") or secrets.token_hex(32)
+init_auth(app)  # multi-user login, roles, /admin/users, /account
 
 COMPANY_NAME = "Acme Corp"
-USERS = {"admin": generate_password_hash("admin123")}
 
-# ---------- Data aur model ----------
+# ---------- Data and model ----------
 DATA_PATH = "data/IBM-HR-Analytics-Employee-Attrition-and-Performance-Revised.csv"
 df = pd.read_csv(DATA_PATH)
 df["EmployeeID"] = df.index + 1
 model = joblib.load("models/best_model.pkl")
 feature_columns = joblib.load("models/feature_columns.pkl")
 
+# Risk levels use calibrated probabilities (about the real chance of leaving).
+# Low: under 20%, Medium: 20% to 40%, High: 40% or more.
+RISK_LOW, RISK_HIGH = 0.20, 0.40
 
-def add_risk(data):
+
+def _logit(p):
+    p = np.clip(np.asarray(p, dtype=float), 1e-4, 1 - 1e-4)
+    return np.log(p / (1 - p)).reshape(-1, 1)
+
+
+def risk_level(p):
+    return "High" if p >= RISK_HIGH else "Medium" if p >= RISK_LOW else "Low"
+
+
+def build_risk_scores(data):
+    """Honest risk scores.
+
+    1. Cross-validation: every employee is scored by a model that never saw
+       that employee, so scores are not inflated by memorisation.
+    2. Calibration: the model is trained with class_weight='balanced', which
+       pushes probabilities up. A small logistic fit maps them back to real
+       probabilities (average risk is about the real 16% attrition rate).
+    """
     X = prepare_features(data, feature_columns)
-    out = data.copy()
-    out["RiskProb"] = model.predict_proba(X)[:, 1].round(3)
-    out["RiskLevel"] = pd.cut(
-        out["RiskProb"], [-0.01, 0.3, 0.6, 1.0],
-        labels=["Low", "Medium", "High"]
-    ).astype(str)
-    return out
+    y = (data["Attrition"] == "Yes").astype(int)
+    cv = StratifiedKFold(n_splits=5, shuffle=True, random_state=42)
+    oof = cross_val_predict(clone(model), X, y, cv=cv,
+                            method="predict_proba")[:, 1]
+    cal = LogisticRegression().fit(_logit(oof), y)
+    return cal, cal.predict_proba(_logit(oof))[:, 1]
 
 
-df_scored = add_risk(df)
+calibrator, _scores = build_risk_scores(df)
+df_scored = df.copy()
+df_scored["RiskProb"] = _scores.round(3)
+df_scored["RiskLevel"] = pd.cut(
+    df_scored["RiskProb"], [-0.001, RISK_LOW, RISK_HIGH, 1.001],
+    labels=["Low", "Medium", "High"], right=False).astype(str)
 
-# Bands (Explorer ke "Group by" ke liye)
+# Bands (used by the Explorer "Group by" option)
 df_scored["AgeBand"] = pd.cut(df_scored["Age"], [0, 24, 34, 44, 54, 100],
                               labels=["Under 25", "25-34", "35-44", "45-54", "55+"])
 df_scored["TenureBand"] = pd.cut(df_scored["YearsAtCompany"], [-1, 2, 5, 10, 100],
@@ -68,16 +99,7 @@ def order_options(opts):
 
 @app.context_processor
 def inject_globals():
-    return dict(company=COMPANY_NAME, current_user=session.get("user"))
-
-
-def login_required(f):
-    @wraps(f)
-    def wrapper(*args, **kwargs):
-        if "user" not in session:
-            return redirect(url_for("login"))
-        return f(*args, **kwargs)
-    return wrapper
+    return dict(company=COMPANY_NAME)
 
 
 def filtered_df():
@@ -89,11 +111,18 @@ def filtered_df():
     for key, col in [("age", "Age"), ("inc", "MonthlyIncome")]:
         lo = request.args.get(key + "_min")
         hi = request.args.get(key + "_max")
-        if lo:
-            d = d[d[col] >= float(lo)]
-        if hi:
-            d = d[d[col] <= float(hi)]
+        lo, hi = num(lo, None), num(hi, None)
+        if lo is not None:
+            d = d[d[col] >= lo]
+        if hi is not None:
+            d = d[d[col] <= hi]
     return d
+
+
+def current_df():
+    """Filtered employees who are still at the company (retention view)."""
+    d = filtered_df()
+    return d[d["Attrition"] == "No"]
 
 
 def num(x, default=0.0):
@@ -132,26 +161,6 @@ def risk_factors(r):
     return [dict(factor=a, action=b) for a, b in f]
 
 
-# ---------- Auth ----------
-@app.route("/login", methods=["GET", "POST"])
-def login():
-    error = None
-    if request.method == "POST":
-        u = request.form.get("username", "")
-        p = request.form.get("password", "")
-        if u in USERS and check_password_hash(USERS[u], p):
-            session["user"] = u
-            return redirect(url_for("overview"))
-        error = "Galat username ya password"
-    return render_template("login.html", error=error)
-
-
-@app.route("/logout")
-def logout():
-    session.clear()
-    return redirect(url_for("login"))
-
-
 # ---------- Pages ----------
 @app.route("/")
 @login_required
@@ -172,13 +181,13 @@ def explorer():
 
 
 @app.route("/predict")
-@login_required
+@role_required("admin", "hr")
 def predict_page():
     return render_template("predict.html")
 
 
 @app.route("/high-risk")
-@login_required
+@role_required("admin", "hr")
 def high_risk_page():
     return render_template("high_risk.html")
 
@@ -206,8 +215,9 @@ def api_filters():
 @app.route("/api/alerts")
 @login_required
 def api_alerts():
-    high = int((df_scored["RiskLevel"] == "High").sum())
-    return jsonify(high=high, pct=round(high / len(df_scored) * 100, 1))
+    cur = df_scored[df_scored["Attrition"] == "No"]
+    high = int((cur["RiskLevel"] == "High").sum())
+    return jsonify(high=high, pct=round(high / max(len(cur), 1) * 100, 1))
 
 
 @app.route("/api/kpis")
@@ -224,7 +234,7 @@ def api_kpis():
         attrition_rate=round(left / len(d) * 100, 1),
         avg_income=int(avg_income),
         avg_tenure=round(d["YearsAtCompany"].mean(), 1),
-        high_risk=int((d["RiskLevel"] == "High").sum()),
+        high_risk=int(((d["RiskLevel"] == "High") & (d["Attrition"] == "No")).sum()),
         # Assumption: replacing an employee costs ~50% of annual salary
         attrition_cost=int(left * avg_income * 12 * 0.5),
     )
@@ -256,7 +266,7 @@ def api_attrition_by(col):
 @app.route("/api/risk-distribution")
 @login_required
 def api_risk_distribution():
-    vc = filtered_df()["RiskLevel"].value_counts()
+    vc = current_df()["RiskLevel"].value_counts()
     labels = ["Low", "Medium", "High"]
     return jsonify(labels=labels, values=[int(vc.get(k, 0)) for k in labels])
 
@@ -309,13 +319,13 @@ def api_insights():
         out.append(f"Employees with 2 years or less at the company have "
                    f"<b>{rate:.0f}%</b> attrition.")
 
-    high = int((d["RiskLevel"] == "High").sum())
-    out.append(f"<b>{high}</b> employees are currently flagged as High risk.")
+    high = int(((d["RiskLevel"] == "High") & (d["Attrition"] == "No")).sum())
+    out.append(f"<b>{high}</b> current employees are flagged as High risk.")
     return jsonify(out)
 
 
 @app.route("/api/form-schema")
-@login_required
+@role_required("admin", "hr")
 def api_form_schema():
     out = []
     for c in KEY_FIELDS:
@@ -331,21 +341,31 @@ def api_form_schema():
 
 
 @app.route("/api/predict", methods=["POST"])
-@login_required
+@role_required("admin", "hr")
 def api_predict():
+    payload = request.get_json(silent=True)
+    if not isinstance(payload, dict):
+        return jsonify(error="Send the employee details as a JSON object"), 400
+    unknown = [k for k in payload if k not in FEATURES.columns]
+    if unknown:
+        return jsonify(error=f"Unknown field(s): {', '.join(unknown)}"), 400
     data = dict(DEFAULTS)
-    data.update(request.get_json())
+    data.update(payload)
     row = pd.DataFrame([data])
-    for c in NUMERIC_COLS:
-        row[c] = pd.to_numeric(row[c])
-    prob = float(model.predict_proba(prepare_features(row, feature_columns))[0, 1])
-    level = "High" if prob > 0.6 else "Medium" if prob > 0.3 else "Low"
+    try:
+        for c in NUMERIC_COLS:
+            row[c] = pd.to_numeric(row[c])
+    except (ValueError, TypeError):
+        return jsonify(error="Numeric fields must contain numbers"), 400
+    raw = model.predict_proba(prepare_features(row, feature_columns))[0, 1]
+    prob = float(calibrator.predict_proba(_logit(raw))[0, 1])
+    level = risk_level(prob)
     return jsonify(probability=round(prob * 100, 1), level=level,
                    factors=risk_factors(data))
 
 
 @app.route("/api/employee/<int:emp_id>")
-@login_required
+@role_required("admin", "hr")
 def api_employee(emp_id):
     row = df_scored[df_scored["EmployeeID"] == emp_id]
     if row.empty:
@@ -361,31 +381,57 @@ def api_employee(emp_id):
 
 
 @app.route("/api/high-risk")
-@login_required
+@role_required("admin", "hr")
 def api_high_risk():
-    top = int(request.args.get("top", 20))
+    try:
+        top = max(1, min(int(request.args.get("top", 20)), 500))
+    except ValueError:
+        top = 20
     cols = ["EmployeeID", "Age", "Department", "JobRole", "MonthlyIncome",
             "OverTime", "YearsAtCompany", "RiskProb", "RiskLevel"]
-    d = filtered_df().sort_values("RiskProb", ascending=False).head(top)
+    d = current_df().sort_values("RiskProb", ascending=False).head(top)
     return jsonify(d[cols].to_dict(orient="records"))
 
 
 @app.route("/download/high-risk")
-@login_required
+@role_required("admin", "hr")
 def download_high_risk():
-    d = filtered_df()
+    d = current_df()
     d = d[d["RiskLevel"] == "High"].sort_values("RiskProb", ascending=False)
     buf = io.BytesIO(d.to_csv(index=False).encode("utf-8"))
     return send_file(buf, mimetype="text/csv", as_attachment=True,
                      download_name="high_risk_employees.csv")
 
 
+def model_drivers(n=10):
+    """Top drivers of the model in use (standardised coefficients if linear)."""
+    clf = model.steps[-1][1] if hasattr(model, "steps") else model
+    if hasattr(clf, "coef_"):
+        values = np.abs(clf.coef_[0])
+    elif hasattr(clf, "feature_importances_"):
+        values = clf.feature_importances_
+    else:
+        return None
+    imp = pd.Series(values, index=feature_columns).sort_values(ascending=False).head(n)
+    return {"labels": [i.replace("_", ": ", 1) for i in imp.index],
+            "values": imp.round(3).tolist()}
+
+
 @app.route("/api/model-metrics")
 @login_required
 def api_model_metrics():
     with open("models/metrics.json") as f:
-        return jsonify(json.load(f))
+        data = json.load(f)
+    drivers = model_drivers()
+    if drivers:
+        data["feature_importance"] = drivers
+    return jsonify(data)
+
+
+@app.errorhandler(403)
+def forbidden(e):
+    return render_template("403.html"), 403
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(debug=os.environ.get("FLASK_DEBUG") == "1")

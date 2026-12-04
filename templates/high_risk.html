@@ -41,7 +41,7 @@ function renderRows() {
     <tr data-id="${r.EmployeeID}">
       <td>#${r.EmployeeID}</td><td>${r.Age}</td><td>${r.Department}</td>
       <td>${r.JobRole}</td><td>${money(r.MonthlyIncome)}</td><td>${r.OverTime}</td>
-      <td>${r.YearsAtCompany} yrs</td>
+      <td>${r.YearsAtCompany < 1 ? 'Under 1 yr' : r.YearsAtCompany + (r.YearsAtCompany === 1 ? ' yr' : ' yrs')}</td>
       <td><span class="risk-bar"><i style="width:${r.RiskProb * 100}%;background:${riskColor(r.RiskLevel)}"></i></span>
           ${Math.round(r.RiskProb * 100)}% ${badge(r.RiskLevel)}</td>
     </tr>`).join('') ||
